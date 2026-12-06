@@ -1,0 +1,76 @@
+name: Build Ace5
+on:
+  workflow_dispatch:
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 24576
+          temp-reserve-mb: 8192
+          remove-android: 'true'
+      - name: setup
+        run: |
+          sudo apt update
+          sudo apt install -y git curl patch bc bison flex libssl-dev jq
+          curl https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
+          chmod a+x /usr/local/bin/repo
+      - name: sync
+        run: |
+          mkdir k && cd k
+          repo init -u https://github.com/OnePlusOSS/kernel_manifest.git -b refs/heads/oneplus/sm8650 -m oneplus_ace5.xml --depth=1
+          repo sync -j4
+      - name: suki
+        run: |
+          cd k/kernel_platform
+          git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git KernelSU
+          ln -sfn ../KernelSU/kernel drivers/kernelsu
+          echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          echo 'source "drivers/kernelsu/Kconfig"' >> drivers/Kconfig
+      - name: susfs
+        run: |
+          cd k
+          git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android14-6.1 s
+          cd kernel_platform/common
+          cp ../../s/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch ./
+          cp ../s/kernel_patches/fs/* fs/ || true
+          cp ../s/kernel_patches/include/linux/* include/linux/ || true
+          patch -p1 --forward < 50_add_susfs_in_gki-android14-6.1.patch || true
+      - name: cfg
+        run: |
+          cd k/kernel_platform
+          f=./common/arch/arm64/configs/gki_defconfig
+          echo CONFIG_KSU=y >> $f
+          echo CONFIG_KPM=y >> $f
+          echo CONFIG_KALLSYMS=y >> $f
+          echo CONFIG_KALLSYMS_ALL=y >> $f
+          echo CONFIG_KPROBES=y >> $f
+          echo CONFIG_KRETPROBES=y >> $f
+          echo CONFIG_KSU_SUSFS=y >> $f
+          echo CONFIG_KSU_SUSFS_SUS_PATH=y >> $f
+          echo CONFIG_KSU_SUSFS_SUS_MOUNT=y >> $f
+          echo CONFIG_KSU_SUSFS_SUS_KSTAT=y >> $f
+          echo CONFIG_KSU_SUSFS_SPOOF_UNAME=y >> $f
+          echo CONFIG_KSU_SUSFS_ENABLE_LOG=y >> $f
+          echo CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y >> $f
+          echo CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y >> $f
+          echo CONFIG_KSU_SUSFS_OPEN_REDIRECT=y >> $f
+          echo CONFIG_KSU_SUSFS_SUS_MAP=y >> $f
+          sed -i '2s/check_defconfig//' ./common/build.config.gki || true
+      - name: build
+        run: |
+          cd k
+          export LTO=thin
+          ./kernel_platform/build_with_bazel.py -t kalama gki
+          find kernel_platform/out -name Image | head
+      - name: pack
+        run: |
+          git clone --depth=1 https://github.com/Numbersf/AnyKernel3.git a
+          rm -rf a/.git
+          cp $(find k/kernel_platform/out -path '*dist*' -name Image | head -1) a/
+          ls -lh a/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel
+          path: a/*
