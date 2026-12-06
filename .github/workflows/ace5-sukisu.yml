@@ -21,25 +21,31 @@ jobs:
           mkdir k && cd k
           repo init -u https://github.com/OnePlusOSS/kernel_manifest.git -b refs/heads/oneplus/sm8650 -m oneplus_ace5.xml --depth=1
           repo sync -j4
+          echo "=== common 目录 ==="
+          ls k 2>/dev/null || ls
       - name: suki
         run: |
-          cd k/kernel_platform
+          cd k/kernel_platform/common
+          ls -d drivers && echo "drivers OK"
           git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git KernelSU
           ln -sfn ../KernelSU/kernel drivers/kernelsu
+          ls -l drivers/kernelsu/
           echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           echo 'source "drivers/kernelsu/Kconfig"' >> drivers/Kconfig
+          tail -3 drivers/Makefile
       - name: susfs
         run: |
           cd k
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android14-6.1 s
           cd kernel_platform/common
           cp ../../s/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch ./
-          cp ../s/kernel_patches/fs/* fs/ || true
-          cp ../s/kernel_patches/include/linux/* include/linux/ || true
+          cp ../../s/kernel_patches/fs/* fs/ || true
+          cp ../../s/kernel_patches/include/linux/* include/linux/ || true
           patch -p1 --forward < 50_add_susfs_in_gki-android14-6.1.patch || true
       - name: cfg
         run: |
           cd k/kernel_platform
+          ls common/arch/arm64/configs/ | head -20
           f=./common/arch/arm64/configs/gki_defconfig
           echo CONFIG_KSU=y >> $f
           echo CONFIG_KPM=y >> $f
@@ -58,17 +64,22 @@ jobs:
           echo CONFIG_KSU_SUSFS_OPEN_REDIRECT=y >> $f
           echo CONFIG_KSU_SUSFS_SUS_MAP=y >> $f
           sed -i '2s/check_defconfig//' ./common/build.config.gki || true
+          echo "=== 写入后的配置 ==="
+          grep -E 'KSU|KPM|KALLSYMS' $f
       - name: build
         run: |
           cd k
           export LTO=thin
           ./kernel_platform/build_with_bazel.py -t kalama gki
+          echo "=== 找 Image ==="
           find kernel_platform/out -name Image | head
       - name: pack
         run: |
           git clone --depth=1 https://github.com/Numbersf/AnyKernel3.git a
           rm -rf a/.git
-          cp $(find k/kernel_platform/out -path '*dist*' -name Image | head -1) a/
+          IMG=$(find k/kernel_platform/out -path '*dist*' -name Image | head -1)
+          echo "Picked: $IMG"
+          cp "$IMG" a/
           ls -lh a/
       - uses: actions/upload-artifact@v4
         with:
